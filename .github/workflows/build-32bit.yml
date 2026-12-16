@@ -2,16 +2,11 @@ name: Compilar StarDroid 32 bits
 
 on:
   workflow_dispatch:
-    inputs:
-      solo_32_bits:
-        description: "Solo 32 bits (APK mas pequeno). Desmarcar = APK con arm64 + x86_64 + 32 bits"
-        type: boolean
-        default: true
 
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - name: Descargar codigo
         uses: actions/checkout@v4
@@ -31,22 +26,22 @@ jobs:
         run: |
           python3 - <<'PY'
           import pathlib
-          p = pathlib.Path('scripts/build_native_engine.py')
-          s = p.read_text()
-          old = "'x86_64':'x86_64-linux-android'}"
-          assert old in s, 'No se encontro la tabla de ABIs'
-          p.write_text(s.replace(old, "'x86_64':'x86_64-linux-android','armeabi-v7a':'armv7a-linux-androideabi'}"))
-          b = pathlib.Path('scripts/build.py')
-          t = b.read_text()
-          old = "for abi in ['arm64-v8a','x86_64']:run("
-          assert old in t, 'No se encontro el bucle de ABIs'
-          b.write_text(t.replace(old, "for abi in ['armeabi-v7a']:run("))
+          OLD = "'x86_64':'x86_64-linux-android'}"
+          NEW = "'x86_64':'x86_64-linux-android','armeabi-v7a':'armv7a-linux-androideabi'}"
+          for name in ('build_native_engine.py', 'build_vpx.py', 'build_unrar.py'):
+              p = pathlib.Path('scripts') / name
+              s = p.read_text()
+              assert OLD in s, 'No se encontro la tabla de ABIs en ' + name
+              p.write_text(s.replace(OLD, NEW))
+          def swap(name, old, new):
+              p = pathlib.Path('scripts') / name
+              s = p.read_text()
+              assert old in s, 'No se encontro en ' + name + ': ' + old
+              p.write_text(s.replace(old, new))
+          swap('build.py', "for abi in ['arm64-v8a','x86_64']:run(", "for abi in ['armeabi-v7a']:run(")
+          swap('package_android_offline.py', "NATIVE_ABIS = (('arm64-v8a', 183), ('x86_64', 62))", "NATIVE_ABIS = (('armeabi-v7a', 40),)")
           PY
-          grep -n "armeabi-v7a" scripts/build_native_engine.py scripts/build.py
-
-      - name: Quitar librerias de 64 bits (solo si se eligio solo 32 bits)
-        if: ${{ inputs.solo_32_bits }}
-        run: rm -rf native-libs/arm64-v8a native-libs/x86_64
+          grep -n "armeabi-v7a" scripts/build_native_engine.py scripts/build_vpx.py scripts/build_unrar.py scripts/build.py scripts/package_android_offline.py
 
       - name: Compilar (motor nativo + APK)
         run: python3 scripts/build.py
@@ -58,7 +53,7 @@ jobs:
           unzip -l "$APK" | grep "lib/"
           unzip -o "$APK" 'lib/armeabi-v7a/*' -d /tmp/chk
           file /tmp/chk/lib/armeabi-v7a/*.so
-          file /tmp/chk/lib/armeabi-v7a/*.so | grep -q "ELF 32-bit.*ARM"
+          test "$(file /tmp/chk/lib/armeabi-v7a/*.so | grep -c 'ELF 32-bit.*ARM')" -eq 3
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
